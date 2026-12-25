@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon-192.png"><meta name="theme-color" content="#1f4fbf">
+<title>لوّن صورتك</title>
+<meta name="claude:search" content="Arabic color-by-number app. Import a photo, turn it into numbered regions with a palette, and tap to color them, with pinch zoom. Photos are processed on the device.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<style>
+:root{--bg:#e4e6e8;--bar:#fff;--ink:#17202b;--accent:#1f4fbf;--on:#fff;color-scheme:light}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#22262b;--bar:#2e343b;--ink:#eef1f4;--accent:#8fb0ff;--on:#10182a;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#22262b;--bar:#2e343b;--ink:#eef1f4;--accent:#8fb0ff;--on:#10182a;color-scheme:dark}
+:root{box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+*{box-sizing:inherit;margin:0}html,body{height:100%}
+body{display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:15px system-ui,"Noto Sans Arabic",sans-serif}
+header,footer{background:var(--bar);padding:8px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+button,.btn{font:inherit;border:0;border-radius:8px;padding:9px 14px;background:var(--accent);color:var(--on);cursor:pointer}
+label{display:flex;gap:6px;align-items:center}input[type=range]{width:90px}
+select,input[type=number]{font:inherit;padding:5px;max-width:100px}
+main{flex:1;position:relative;min-height:0}canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+#msg{position:absolute;inset:auto 16px 45%;text-align:center;pointer-events:none}
+#pal{display:flex;gap:6px;overflow-x:auto;width:100%;padding:4px}
+#pal button{flex:none;width:46px;height:54px;padding:0;border:2px solid #8886;font-size:13px}
+#pal button.on{border:4px solid var(--accent);transform:translateY(-3px)}
+</style></head><body>
+<header>
+<label class="btn" for="file">اختر صورة</label><input id="file" type="file" accept="image/*" hidden>
+<label>الألوان <input id="k" type="range" min="8" max="2000" step="8" value="64"><output id="kv">64</output></label>
+<label>الدقة <select id="res"><option value="700">عادية</option><option value="1100" selected>عالية</option><option value="1600">فائقة</option></select></label>
+<button id="go" hidden>أعد التوليد</button>
+</header>
+<main><canvas id="c"></canvas><p id="msg">اختر صورة من معرض هاتفك. تبقى الصورة على جهازك.</p></main>
+<footer id="foot" hidden>
+<div id="pal"></div>
+<button id="undo">تراجع</button><button id="redo">إعادة</button><button id="png">احفظ PNG</button><button id="find">أرني منطقة</button><button id="fit">الصورة كاملة</button>
+<label>لون رقم <input id="num" type="number" min="1"></label><span id="stat"></span>
+</footer>
+<script id="engine">
+function build(data,w,h,K,emit){
+  const n=w*h,L=new Float32Array(n*3);
+  const lin=new Float32Array(256).map((_,i)=>{const c=i/255;return c<=.04045?c/12.92:((c+.055)/1.055)**2.4});
+  const f=t=>t>.008856?Math.cbrt(t):7.787*t+16/116;
+  for(let i=0;i<n;i++){const r=lin[data[i*4]],g=lin[data[i*4+1]],b=lin[data[i*4+2]];
+    const x=f((.4124*r+.3576*g+.1805*b)/.95047),y=f(.2126*r+.7152*g+.0722*b),z=f((.0193*r+.1192*g+.9505*b)/1.089);
+    L[i*3]=116*y-16;L[i*3+1]=500*(x-y);L[i*3+2]=200*(y-z)}
+  emit('تقسيم الصورة إلى مناطق…');
+  // Felzenszwalb graph segmentation: edges bucketed by weight
+  const E=new Int32Array(n*2),W=new Uint16Array(n*2),count=new Int32Array(4097);let m=0;
+  for(let i=0;i<n;i++)for(let d=0;d<2;d++){
+    if(d?i+w>=n:(i+1)%w==0)continue;const j=i+(d?w:1);
+    const q=Math.min(4095,Math.hypot(L[i*3]-L[j*3],L[i*3+1]-L[j*3+1],L[i*3+2]-L[j*3+2])*20|0);
+    E[m]=i*2+d;W[m]=q;m++;count[q+1]++}
+  for(let q=1;q<4097;q++)count[q]+=count[q-1];
+  const order=new Int32Array(m);for(let e=0;e<m;e++)order[count[W[e]]++]=e;
+  const P=new Int32Array(n).map((_,i)=>i),S=new Int32Array(n).fill(1),T=new Float32Array(n).fill(120);
+  const find=i=>{while(P[i]!=i){P[i]=P[P[i]];i=P[i]}return i};
+  const join=(a,b)=>{if(S[a]<S[b]){const t=a;a=b;b=t}P[b]=a;S[a]+=S[b];return a};
+  const ends=e=>{const i=E[e]>>1;return[find(i),find(i+(E[e]&1?w:1))]};
+  for(const e of order){const[a,b]=ends(e),q=W[e]/20;
+    if(a!=b&&q<=T[a]/20&&q<=T[b]/20){const r=join(a,b);T[r]=q*20+120/S[r]*20}}
+  const min=24;for(const e of order){const[a,b]=ends(e);if(a!=b&&(S[a]<min||S[b]<min))join(a,b)}
+  emit('اختيار الألوان…');
+  const id=new Int32Array(n).fill(-1),lab=new Int32Array(n),sum=[];let R=0;
+  for(let i=0;i<n;i++){const r=find(i);if(id[r]<0){id[r]=R++;sum.push([0,0,0,0,0,0,0])}
+    const s=sum[lab[i]=id[r]];s[0]+=L[i*3];s[1]+=L[i*3+1];s[2]+=L[i*3+2];
+    s[3]+=data[i*4];s[4]+=data[i*4+1];s[5]+=data[i*4+2];s[6]++}
+  const pts=sum.map(s=>[s[0]/s[6],s[1]/s[6],s[2]/s[6]]);
+  // median cut, then k-means refinement, in Lab
+  const boxes=[];const box=ids=>{let best=0,axis=0;for(let a=0;a<3;a++){let s=0,q=0,c=0;
+      for(const i of ids){const v=pts[i][a],z=sum[i][6];s+=v*z;q+=v*v*z;c+=z}
+      const err=q-s*s/c;if(err>best){best=err;axis=a}}
+    return{ids,err:ids.length>1?best:0,axis}};
+  boxes.push(box([...pts.keys()]));
+  while(boxes.length<Math.min(K,R)){
+    boxes.sort((a,b)=>a.err-b.err);if(boxes[boxes.length-1].err<=0)break;
+    // split the worst boxes in batches so thousands of colors stay fast
+    const take=Math.min(Math.ceil(boxes.length/8),Math.min(K,R)-boxes.length);
+    for(const b of boxes.splice(-take)){if(b.err<=0){boxes.push(b);continue}
+      b.ids.sort((x,y)=>pts[x][b.axis]-pts[y][b.axis]);const h2=b.ids.length>>1;
+      boxes.push(box(b.ids.slice(0,h2)),box(b.ids.slice(h2)))}}
+  let cen=boxes.map(b=>{const c=[0,0,0];let t=0;for(const i of b.ids){const z=sum[i][6];t+=z;for(let a=0;a<3;a++)c[a]+=pts[i][a]*z}return c.map(v=>v/t)});
+  const as=new Int32Array(R);
+  for(let it=0;it<3;it++){
+    const acc=cen.map(()=>[0,0,0,0]);
+    pts.forEach((p,i)=>{let bd=1e9,bi=0;for(let c=0;c<cen.length;c++){const q=cen[c],d=(p[0]-q[0])**2+(p[1]-q[1])**2+(p[2]-q[2])**2;if(d<bd){bd=d;bi=c}}
+      as[i]=bi;const a=acc[bi],z=sum[i][6];a[0]+=p[0]*z;a[1]+=p[1]*z;a[2]+=p[2]*z;a[3]+=z});
+    if(it<2)cen=cen.map((c,j)=>acc[j][3]?acc[j].slice(0,3).map(v=>v/acc[j][3]):c)}
+  const col=cen.map(()=>[0,0,0,0,0]);
+  sum.forEach((s,i)=>{const c=col[as[i]];for(let a=0;a<3;a++){c[a]+=s[3+a];}c[3]+=s[6];c[4]+=s[0]});
+  const used=col.map((c,i)=>i).filter(i=>col[i][3]).sort((a,b)=>col[a][4]/col[a][3]-col[b][4]/col[b][3]);
+  const remap=[];used.forEach((c,i)=>remap[c]=i);
+  const colors=used.map(i=>col[i].slice(0,3).map(v=>Math.round(v/col[i][3])));
+  emit('رسم الأرقام…');
+  // merge touching regions that share a color (4-connected components)
+  const ci=new Int32Array(n);for(let i=0;i<n;i++)ci[i]=remap[as[lab[i]]];
+  lab.fill(-1);const pix=new Int32Array(n),start=[0],rc=[];let top=0;
+  for(let i=0;i<n;i++){if(lab[i]>=0)continue;const r=rc.length,c=ci[i];rc.push(c);
+    let head=top;pix[top++]=i;lab[i]=r;
+    while(head<top){const p=pix[head++],x=p%w;
+      for(const q of[x?p-1:-1,x<w-1?p+1:-1,p-w,p+w])if(q>=0&&q<n&&lab[q]<0&&ci[q]==c){lab[q]=r;pix[top++]=q}}
+    start.push(top)}
+  // label point: pixel farthest from its region border
+  const D=new Uint16Array(n);
+  for(let i=0;i<n;i++){const x=i%w;D[i]=!x||i<w||x==w-1||i>=n-w||lab[i-1]!=lab[i]||lab[i-w]!=lab[i]?1:Math.min(D[i-1],D[i-w])+1}
+  const at=new Int32Array(rc.length).fill(-1),rad=new Uint16Array(rc.length);
+  for(let i=n-1;i>=0;i--){const x=i%w;if(x<w-1&&i<n-w){const d=lab[i+1]==lab[i]&&lab[i+w]==lab[i]?Math.min(D[i+1],D[i+w])+1:1;if(d<D[i])D[i]=d}else D[i]=1;
+    const r=lab[i];if(D[i]>rad[r]){rad[r]=D[i];at[r]=i}}
+  return{w,h,lab,pix,start,rc,at,rad,colors};
+}
+</script>
+<script>
+const $=id=>document.getElementById(id),cv=$('c'),g=cv.getContext('2d'),art=document.createElement('canvas'),ag=art.getContext('2d');
+let hist=[],red=[],file,M,img,done,sel=0,byColor,left,view={s:1,x:0,y:0},busy=false;
+const say=t=>$('msg').textContent=t;
+$('k').oninput=e=>$('kv').value=e.target.value;
+$('file').onchange=e=>{if(e.target.files[0]){file=e.target.files[0];generate()}e.target.value=''};
+$('go').onclick=()=>generate();
+
+function run(d,w,h,K){
+  return new Promise((ok,no)=>{
+    const local=()=>setTimeout(()=>{try{ok(build(d,w,h,K,say))}catch(e){no(e)}},50);
+    try{
+      const src=$('engine').textContent+';onmessage=e=>{const a=e.data;postMessage({r:build(a[0],a[1],a[2],a[3],t=>postMessage({t}))})}';
+      const wk=new Worker(URL.createObjectURL(new Blob([src],{type:'text/javascript'})));
+      wk.onmessage=e=>{if(e.data.t)say(e.data.t);else{wk.terminate();ok(e.data.r)}};
+      wk.onerror=e=>{e.preventDefault();wk.terminate();local()};
+      wk.postMessage([d,w,h,K]);
+    }catch(e){local()}
+  });
+}
+async function generate(){
+  if(busy||!file)return;
+  if(M&&done.some(x=>x)&&$('go').dataset.sure!='1'){$('go').dataset.sure='1';$('go').textContent='سيُمسح تلوينك. اضغط للتأكيد';$('go').hidden=false;return}
+  busy=true;M=null;$('foot').hidden=true;draw();say('قراءة الصورة…');
+  try{
+    const bm=await createImageBitmap(file),ow=bm.width,oh=bm.height,s=Math.min(1,+$('res').value/Math.max(bm.width,bm.height));
+    const w=Math.max(1,Math.round(bm.width*s)),h=Math.max(1,Math.round(bm.height*s));
+    art.width=w;art.height=h;ag.fillStyle='#fff';ag.fillRect(0,0,w,h);ag.imageSmoothingQuality='high';ag.drawImage(bm,0,0,w,h);bm.close();
+    M=await run(ag.getImageData(0,0,w,h).data,w,h,+$('k').value);
+    M.ow=ow;M.oh=oh;hist=[];red=[];
+    show(new Uint8Array(M.rc.length));save(true);
+    navigator.storage?.persist?.();
+  }catch(e){M=null;say('تعذّرت معالجة الصورة. جرّب دقة أقل أو صورة JPG أو PNG.')}
+  busy=false;$('go').textContent='أعد التوليد';$('go').dataset.sure='';
+}
+function show(saved){
+  const{w,h}=M;art.width=w;art.height=h;img=ag.createImageData(w,h);done=saved;sel=0;
+  byColor=M.colors.map(()=>[]);M.rc.forEach((c,r)=>byColor[c].push(r));left=byColor.map(a=>a.filter(r=>!done[r]).length);
+  for(let r=0;r<done.length;r++)paint(r);
+  $('pal').textContent='';
+  M.colors.forEach((c,i)=>{const b=document.createElement('button');b.style.background=`rgb(${c})`;
+    b.style.color=c[0]*.3+c[1]*.6+c[2]*.1>140?'#000':'#fff';b.onclick=()=>pick(i);$('pal').append(b);label(i)});
+  $('num').max=M.colors.length;$('foot').hidden=false;say('');pick(Math.max(0,left.findIndex(n=>n)));resize();fit();
+}
+// automatic saving (IndexedDB)
+let dbp;
+const db=()=>dbp||=new Promise((ok,no)=>{const q=indexedDB.open('coloring',1);q.onupgradeneeded=()=>q.result.createObjectStore('s');q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error)});
+const warn=()=>say('تعذّر الحفظ التلقائي. قد يضيع التلوين عند الإغلاق.');
+async function save(all){
+  try{const t=(await db()).transaction('s','readwrite'),o=t.objectStore('s');
+    if(all)o.put(M,'model');o.put(done,'done');o.put([hist,red],'hist');t.onabort=warn}catch(e){warn()}
+}
+async function restore(){
+  busy=true;
+  try{const t=(await db()).transaction('s'),o=t.objectStore('s'),m=o.get('model'),d=o.get('done'),h=o.get('hist');
+    await new Promise((ok,no)=>{t.oncomplete=ok;t.onabort=no});
+    if(m.result&&d.result){M=m.result;[hist,red]=h.result||[[],[]];show(d.result)}
+  }catch(e){}
+  busy=false;
+}
+function paint(r){
+  const{w,h,lab,pix,start,rc}=M,d=img.data,c=rc[r];
+  for(let k=start[r];k<start[r+1];k++){const i=pix[k],x=i%w;
+    const edge=(x<w-1&&lab[i+1]!=r)||(i+w<w*h&&lab[i+w]!=r);
+    const v=done[r]?M.colors[c]:edge?[150,155,162]:c==sel?[176,196,245]:[255,255,255];
+    d[i*4]=v[0];d[i*4+1]=v[1];d[i*4+2]=v[2];d[i*4+3]=255}
+}
+const flush=()=>{ag.putImageData(img,0,0);draw()};
+function label(i){const b=$('pal').children[i];b.textContent=left[i]?i+1:'✓';b.title=`${left[i]} متبقية`}
+function pick(i){
+  const old=sel;sel=i;byColor[old].forEach(paint);byColor[i].forEach(paint);
+  $('pal').children[old].classList.remove('on');const b=$('pal').children[i];b.classList.add('on');
+  b.scrollIntoView({block:'nearest',inline:'center'});$('num').value=i+1;status();flush();
+}
+function status(){const n=done.reduce((a,b)=>a+b,0);$('stat').textContent=`${M.colors.length} لون، ${n} من ${done.length} منطقة، المتبقي للون ${sel+1}: ${left[sel]}`}
+$('num').onchange=e=>{const i=e.target.value-1;if(M&&M.colors[i])pick(i)};
+function tap(px,py){
+  const x=Math.floor((px-view.x)/view.s),y=Math.floor((py-view.y)/view.s);
+  if(!M||x<0||y<0||x>=M.w||y>=M.h)return;const r=M.lab[y*M.w+x];
+  if(done[r]||M.rc[r]!=sel)return;
+  red=[];hist.push(r);set(r,1);
+}
+function set(r,v){
+  const c=M.rc[r];done[r]=v;left[c]+=v?-1:1;if(c!=sel)pick(c);paint(r);label(c);status();flush();save();
+}
+$('undo').onclick=()=>{if(busy||!hist.length)return;const r=hist.pop();red.push(r);set(r,0)};
+$('redo').onclick=()=>{if(busy||!red.length)return;const r=red.pop();hist.push(r);set(r,1)};
+$('png').onclick=async()=>{
+  if(!M||busy)return;busy=true;$('png').textContent='جارٍ الحفظ…';
+  try{
+    const{w,h,lab}=M,a=document.createElement('canvas');a.width=w;a.height=h;
+    const x=a.getContext('2d'),m=x.createImageData(w,h);
+    for(let i=0;i<w*h;i++){const r=lab[i],edge=(i%w<w-1&&lab[i+1]!=r)||(i+w<w*h&&lab[i+w]!=r);
+      m.data.set(done[r]?M.colors[M.rc[r]]:edge?[150,155,162]:[255,255,255],i*4);m.data[i*4+3]=255}
+    x.putImageData(m,0,0);
+    const out=document.createElement('canvas');out.width=M.ow||w;out.height=M.oh||h;
+    const o=out.getContext('2d');o.imageSmoothingQuality='high';o.drawImage(a,0,0,out.width,out.height);
+    const blob=await new Promise(ok=>out.toBlob(ok,'image/png'));if(!blob)throw 0;
+    const l=document.createElement('a');l.href=URL.createObjectURL(blob);l.download='coloring-'+Date.now()+'.png';l.click();
+    setTimeout(()=>URL.revokeObjectURL(l.href),60000);
+  }catch(e){alert('تعذّر حفظ الصورة بهذا المقاس. ذاكرة الهاتف لا تكفي.')}
+  busy=false;$('png').textContent='احفظ PNG';
+};
+function draw(){
+  const d=devicePixelRatio||1,W=cv.clientWidth,H=cv.clientHeight;
+  g.setTransform(d,0,0,d,0,0);g.clearRect(0,0,W,H);if(!M)return;
+  const{s,x,y}=view;g.imageSmoothingEnabled=s<2;g.drawImage(art,x,y,M.w*s,M.h*s);
+  g.textAlign='center';g.textBaseline='middle';g.fillStyle='#333';
+  for(let r=0;r<done.length;r++){if(done[r])continue;
+    const t=String(M.rc[r]+1),size=Math.min(16,M.rad[r]*s*2.4/(t.length+.5));if(size<7)continue;
+    const px=x+(M.at[r]%M.w+.5)*s,py=y+((M.at[r]/M.w|0)+.5)*s;if(px<0||py<0||px>W||py>H)continue;
+    g.font=size+'px system-ui';g.fillText(t,px,py)}
+}
+function resize(){const d=devicePixelRatio||1;cv.width=cv.clientWidth*d;cv.height=cv.clientHeight*d;draw()}
+new ResizeObserver(resize).observe(cv);
+const fitScale=()=>Math.min(cv.clientWidth/M.w,cv.clientHeight/M.h);
+function fit(){if(!M)return;const s=fitScale();view={s,x:(cv.clientWidth-M.w*s)/2,y:(cv.clientHeight-M.h*s)/2};draw()}
+function zoom(f,px,py){const s=Math.max(fitScale()*.5,Math.min(40,view.s*f)),k=s/view.s;view={s,x:px-(px-view.x)*k,y:py-(py-view.y)*k};draw()}
+$('fit').onclick=fit;
+$('find').onclick=()=>{const r=byColor[sel].filter(r=>!done[r]).sort((a,b)=>M.rad[b]-M.rad[a])[0];if(r==null)return;
+  const s=Math.max(fitScale(),Math.min(14,14/M.rad[r]));view={s,x:cv.clientWidth/2-(M.at[r]%M.w)*s,y:cv.clientHeight/2-(M.at[r]/M.w|0)*s};draw()};
+const pts=new Map();let moved=0;
+const pos=e=>{const b=cv.getBoundingClientRect();return[e.clientX-b.left,e.clientY-b.top]};
+cv.onpointerdown=e=>{cv.setPointerCapture(e.pointerId);if(!pts.size)moved=0;else moved=99;pts.set(e.pointerId,pos(e))};
+cv.onpointermove=e=>{const o=pts.get(e.pointerId);if(!o||!M)return;const p=pos(e);
+  moved+=Math.hypot(p[0]-o[0],p[1]-o[1]);
+  if(pts.size==1){view.x+=p[0]-o[0];view.y+=p[1]-o[1]}
+  else{const q=[...pts].find(a=>a[0]!=e.pointerId)[1];
+    view.x+=(p[0]-o[0])/2;view.y+=(p[1]-o[1])/2;
+    zoom(Math.hypot(p[0]-q[0],p[1]-q[1])/(Math.hypot(o[0]-q[0],o[1]-q[1])||1),(p[0]+q[0])/2,(p[1]+q[1])/2)}
+  pts.set(e.pointerId,p);draw()};
+cv.onpointerup=e=>{if(pts.size==1&&moved<8)tap(...pos(e));pts.delete(e.pointerId)};
+cv.onpointercancel=e=>pts.delete(e.pointerId);
+restore();
+cv.onwheel=e=>{e.preventDefault();if(M)zoom(e.deltaY<0?1.2:1/1.2,...pos(e))};
+</script><script>
+if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js');
+navigator.serviceWorker.ready.then(()=>{if(!M&&!busy)say('اختر صورة. التطبيق جاهز للعمل دون إنترنت.')})}
+</script></body></html>

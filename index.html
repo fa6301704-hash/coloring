@@ -20,13 +20,17 @@ main{flex:1;position:relative;min-height:0}canvas{position:absolute;inset:0;widt
 #pal{display:flex;gap:6px;overflow-x:auto;width:100%;padding:4px}
 #pal button{flex:none;width:46px;height:54px;padding:0;border:2px solid #8886;font-size:13px}
 #pal button.on{border:4px solid var(--accent);transform:translateY(-3px)}
+#lib{position:fixed;inset:0;z-index:9;overflow:auto;background:var(--bg);padding:calc(12px + env(safe-area-inset-top,0px)) 12px calc(12px + env(safe-area-inset-bottom,0px))}
+#lib div{display:flex;gap:10px;align-items:center;background:var(--bar);padding:8px;border-radius:10px;margin-top:8px}
+#lib img{width:72px;height:72px;object-fit:cover;border-radius:6px}#lib span{flex:1}
 </style></head><body>
 <header>
 <label class="btn" for="file">اختر صورة</label><input id="file" type="file" accept="image/*" hidden>
 <label>الألوان <input id="k" type="range" min="8" max="2000" step="8" value="64"><output id="kv">64</output></label>
-<label>الدقة <select id="res"><option value="700">عادية</option><option value="1100" selected>عالية</option><option value="1600">فائقة</option></select></label>
-<button id="go" hidden>أعد التوليد</button>
+<label>الدقة <select id="res"><option value="700">عادية</option><option value="1100" selected>عالية</option><option value="1600">فائقة</option><option value="2000">أقصى دقة</option></select></label>
+<button id="mine">رسوماتي</button><button id="go" hidden>أعد التوليد</button>
 </header>
+<div id="lib" hidden></div>
 <main><canvas id="c"></canvas><p id="msg">اختر صورة من معرض هاتفك. تبقى الصورة على جهازك.</p></main>
 <footer id="foot" hidden>
 <div id="pal"></div>
@@ -115,7 +119,7 @@ $('file').onchange=e=>{if(e.target.files[0]){file=e.target.files[0];generate()}e
 $('go').onclick=()=>generate();
 
 function run(d,w,h,K){
-  const[F,min]={700:[120,24],1100:[50,10],1600:[24,5]}[$('res').value];
+  const[F,min]={700:[120,24],1100:[50,10],1600:[24,5],2000:[7,2]}[$('res').value];
   return new Promise((ok,no)=>{
     const local=()=>setTimeout(()=>{try{ok(build(d,w,h,K,say,F,min))}catch(e){no(e)}},50);
     try{
@@ -129,7 +133,6 @@ function run(d,w,h,K){
 }
 async function generate(){
   if(busy||!file)return;
-  if(M&&done.some(x=>x)&&$('go').dataset.sure!='1'){$('go').dataset.sure='1';$('go').textContent='سيُمسح تلوينك. اضغط للتأكيد';$('go').hidden=false;return}
   busy=true;M=null;$('foot').hidden=true;draw();say('قراءة الصورة…');
   try{
     const bm=await createImageBitmap(file),ow=bm.width,oh=bm.height,s=Math.min(1,+$('res').value/Math.max(bm.width,bm.height));
@@ -137,9 +140,9 @@ async function generate(){
     art.width=w;art.height=h;ag.fillStyle='#fff';ag.fillRect(0,0,w,h);ag.imageSmoothingQuality='high';ag.drawImage(bm,0,0,w,h);bm.close();
     M=await run(ag.getImageData(0,0,w,h).data,w,h,+$('k').value);
     M.ow=ow;M.oh=oh;hist=[];red=[];
-    show(new Uint8Array(M.rc.length));save(true);
+    pid=String(Date.now());show(new Uint8Array(M.rc.length));save(true);
     navigator.storage?.persist?.();
-  }catch(e){M=null;say('تعذّرت معالجة الصورة. جرّب دقة أقل أو صورة JPG أو PNG.')}
+  }catch(e){M=null;say('تعذّرت معالجة الصورة. جرّب دقة أقل أو صورة JPG أو PNG.');busy=false;return restore().then(()=>alert('تعذّرت معالجة الصورة. جرّبي دقة أقل.'))}
   busy=false;$('go').textContent='أعد التوليد';$('go').dataset.sure='';
 }
 function show(saved){
@@ -155,18 +158,57 @@ function show(saved){
 let dbp;
 const db=()=>dbp||=new Promise((ok,no)=>{const q=indexedDB.open('coloring',1);q.onupgradeneeded=()=>q.result.createObjectStore('s');q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error)});
 const warn=()=>say('تعذّر الحفظ التلقائي. قد يضيع التلوين عند الإغلاق.');
+let pid='';
+function thumb(m){
+  const k=Math.min(1,144/Math.max(m.w,m.h)),c=document.createElement('canvas');c.width=m.w*k|0||1;c.height=m.h*k|0||1;
+  const x=c.getContext('2d'),d=x.createImageData(c.width,c.height);
+  for(let y=0;y<c.height;y++)for(let i=0;i<c.width;i++){const p=(y/k|0)*m.w+(i/k|0),o=(y*c.width+i)*4;d.data.set(m.colors[m.rc[m.lab[p]]],o);d.data[o+3]=255}
+  x.putImageData(d,0,0);return c.toDataURL('image/jpeg',.8);
+}
 async function save(all){
+  const id=pid,m=M,d=done,h=[hist,red];
   try{const t=(await db()).transaction('s','readwrite'),o=t.objectStore('s');
-    if(all)o.put(M,'model');o.put(done,'done');o.put([hist,red],'hist');t.onabort=warn}catch(e){warn()}
+    if(all){o.put(m,'model'+id);o.put(thumb(m),'thumb'+id);o.put(id,'current')}
+    o.put(d,'done'+id);o.put(h,'hist'+id);t.onabort=warn}catch(e){warn()}
+}
+// run one transaction and resolve with the request's result
+async function tx(mode,fn){
+  const t=(await db()).transaction('s',mode),q=fn(t.objectStore('s'));
+  return new Promise((ok,no)=>{t.oncomplete=()=>ok(q&&q.result);t.onabort=no});
+}
+const read=k=>tx('readonly',o=>o.get(k));
+async function load(id){
+  const[m,d,h]=await Promise.all([read('model'+id),read('done'+id),read('hist'+id)]);
+  if(!m||!d)return;
+  pid=id;M=m;[hist,red]=h||[[],[]];show(d);
 }
 async function restore(){
   busy=true;
-  try{const t=(await db()).transaction('s'),o=t.objectStore('s'),m=o.get('model'),d=o.get('done'),h=o.get('hist');
-    await new Promise((ok,no)=>{t.oncomplete=ok;t.onabort=no});
-    if(m.result&&d.result){M=m.result;[hist,red]=h.result||[[],[]];show(d.result)}
-  }catch(e){}
+  try{await load(await read('current')??'')}catch(e){}
   busy=false;
 }
+async function library(){
+  if(busy)return;const box=$('lib');box.hidden=false;box.textContent='';
+  const btn=(text,fn)=>{const b=document.createElement('button');b.textContent=text;b.onclick=()=>fn(b);return b};
+  box.append(btn('رجوع',()=>box.hidden=true));
+  try{
+    const ids=(await tx('readonly',o=>o.getAllKeys())).filter(k=>k.startsWith('model')).map(k=>k.slice(5));
+    for(const id of ids.reverse()){
+      let pic=await read('thumb'+id);
+      if(!pic){pic=thumb(await read('model'+id));await tx('readwrite',o=>o.put(pic,'thumb'+id))}
+      const d=await read('done'+id),row=document.createElement('div'),im=new Image(),t=document.createElement('span');
+      im.src=pic;t.textContent=`اتلوّن ${Math.floor(d.reduce((a,b)=>a+b,0)/d.length*100)}٪`+(id==pid?' (المفتوحة)':'');
+      row.append(im,t,btn('كمّلي',async()=>{box.hidden=true;file=null;$('go').hidden=true;await load(id);await tx('readwrite',o=>o.put(id,'current'))}),
+        btn('حذف',async b=>{
+          if(b.textContent=='حذف'){b.textContent='تأكيد الحذف';return}
+          await tx('readwrite',o=>{for(const k of['model','done','hist','thumb'])o.delete(k+id)});
+          if(id==pid){M=null;$('foot').hidden=true;$('go').hidden=true;file=null;draw();say('اختاري صورة.')}
+          library()}));
+      box.append(row);
+    }
+  }catch(e){box.append('تعذّرت قراءة الرسومات المحفوظة.')}
+}
+$('mine').onclick=library;
 function paint(r){
   const{w,h,lab,pix,start,rc}=M,d=img.data,c=rc[r];
   for(let k=start[r];k<start[r+1];k++){const i=pix[k],x=i%w;

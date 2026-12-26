@@ -30,7 +30,7 @@ main{flex:1;position:relative;min-height:0}canvas{position:absolute;inset:0;widt
 <main><canvas id="c"></canvas><p id="msg">اختر صورة من معرض هاتفك. تبقى الصورة على جهازك.</p></main>
 <footer id="foot" hidden>
 <div id="pal"></div>
-<button id="undo">تراجع</button><button id="redo">إعادة</button><button id="png">احفظ PNG</button><button id="find">أرني منطقة</button><button id="fit">الصورة كاملة</button>
+<button id="undo">تراجع</button><button id="redo">إعادة</button><button id="png">احفظ PNG</button><button id="all">لوّن كل مناطق الرقم</button><button id="find">أرني منطقة</button><button id="fit">الصورة كاملة</button>
 <label>لون رقم <input id="num" type="number" min="1"></label><span id="stat"></span>
 </footer>
 <script id="engine">
@@ -189,9 +189,19 @@ function tap(px,py){
   if(done[r]||M.rc[r]!=sel)return;
   red=[];hist.push(r);set(r,1);
 }
-function set(r,v){
-  const c=M.rc[r];done[r]=v;left[c]+=v?-1:1;if(c!=sel)pick(c);paint(r);label(c);status();flush();save();
+function set(e,v){
+  const list=[].concat(e),c=M.rc[list[0]];
+  if(c!=sel)pick(c);
+  for(const r of list){done[r]=v;left[c]+=v?-1:1;paint(r)}
+  label(c);status();flush();save();
+  if(v&&!left[c])next();
 }
+function next(){
+  const n=left.length;
+  for(let k=1;k<n;k++){const i=(sel+k)%n;if(left[i]){pick(i);return}}
+  say('مبروك! خلّصتي الرسمة كلها 🎉');setTimeout(()=>say(''),4000);
+}
+$('all').onclick=()=>{if(busy||!M)return;const list=byColor[sel].filter(r=>!done[r]);if(!list.length)return next();red=[];hist.push(list);set(list,1)};
 $('undo').onclick=()=>{if(busy||!hist.length)return;const r=hist.pop();red.push(r);set(r,0)};
 $('redo').onclick=()=>{if(busy||!red.length)return;const r=red.pop();hist.push(r);set(r,1)};
 $('png').onclick=async()=>{

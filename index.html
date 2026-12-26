@@ -34,7 +34,7 @@ main{flex:1;position:relative;min-height:0}canvas{position:absolute;inset:0;widt
 <label>لون رقم <input id="num" type="number" min="1"></label><span id="stat"></span>
 </footer>
 <script id="engine">
-function build(data,w,h,K,emit){
+function build(data,w,h,K,emit,F=120,min=24){
   const n=w*h,L=new Float32Array(n*3);
   const lin=new Float32Array(256).map((_,i)=>{const c=i/255;return c<=.04045?c/12.92:((c+.055)/1.055)**2.4});
   const f=t=>t>.008856?Math.cbrt(t):7.787*t+16/116;
@@ -50,13 +50,13 @@ function build(data,w,h,K,emit){
     E[m]=i*2+d;W[m]=q;m++;count[q+1]++}
   for(let q=1;q<4097;q++)count[q]+=count[q-1];
   const order=new Int32Array(m);for(let e=0;e<m;e++)order[count[W[e]]++]=e;
-  const P=new Int32Array(n).map((_,i)=>i),S=new Int32Array(n).fill(1),T=new Float32Array(n).fill(120);
+  const P=new Int32Array(n).map((_,i)=>i),S=new Int32Array(n).fill(1),T=new Float32Array(n).fill(F);
   const find=i=>{while(P[i]!=i){P[i]=P[P[i]];i=P[i]}return i};
   const join=(a,b)=>{if(S[a]<S[b]){const t=a;a=b;b=t}P[b]=a;S[a]+=S[b];return a};
   const ends=e=>{const i=E[e]>>1;return[find(i),find(i+(E[e]&1?w:1))]};
   for(const e of order){const[a,b]=ends(e),q=W[e]/20;
-    if(a!=b&&q<=T[a]/20&&q<=T[b]/20){const r=join(a,b);T[r]=q*20+120/S[r]*20}}
-  const min=24;for(const e of order){const[a,b]=ends(e);if(a!=b&&(S[a]<min||S[b]<min))join(a,b)}
+    if(a!=b&&q<=T[a]/20&&q<=T[b]/20){const r=join(a,b);T[r]=q*20+F/S[r]*20}}
+  for(const e of order){const[a,b]=ends(e);if(a!=b&&(S[a]<min||S[b]<min))join(a,b)}
   emit('اختيار الألوان…');
   const id=new Int32Array(n).fill(-1),lab=new Int32Array(n),sum=[];let R=0;
   for(let i=0;i<n;i++){const r=find(i);if(id[r]<0){id[r]=R++;sum.push([0,0,0,0,0,0,0])}
@@ -78,11 +78,11 @@ function build(data,w,h,K,emit){
       boxes.push(box(b.ids.slice(0,h2)),box(b.ids.slice(h2)))}}
   let cen=boxes.map(b=>{const c=[0,0,0];let t=0;for(const i of b.ids){const z=sum[i][6];t+=z;for(let a=0;a<3;a++)c[a]+=pts[i][a]*z}return c.map(v=>v/t)});
   const as=new Int32Array(R);
-  for(let it=0;it<3;it++){
+  for(let it=0;it<8;it++){
     const acc=cen.map(()=>[0,0,0,0]);
     pts.forEach((p,i)=>{let bd=1e9,bi=0;for(let c=0;c<cen.length;c++){const q=cen[c],d=(p[0]-q[0])**2+(p[1]-q[1])**2+(p[2]-q[2])**2;if(d<bd){bd=d;bi=c}}
       as[i]=bi;const a=acc[bi],z=sum[i][6];a[0]+=p[0]*z;a[1]+=p[1]*z;a[2]+=p[2]*z;a[3]+=z});
-    if(it<2)cen=cen.map((c,j)=>acc[j][3]?acc[j].slice(0,3).map(v=>v/acc[j][3]):c)}
+    if(it<7)cen=cen.map((c,j)=>acc[j][3]?acc[j].slice(0,3).map(v=>v/acc[j][3]):c)}
   const col=cen.map(()=>[0,0,0,0,0]);
   sum.forEach((s,i)=>{const c=col[as[i]];for(let a=0;a<3;a++){c[a]+=s[3+a];}c[3]+=s[6];c[4]+=s[0]});
   const used=col.map((c,i)=>i).filter(i=>col[i][3]).sort((a,b)=>col[a][4]/col[a][3]-col[b][4]/col[b][3]);
@@ -115,14 +115,15 @@ $('file').onchange=e=>{if(e.target.files[0]){file=e.target.files[0];generate()}e
 $('go').onclick=()=>generate();
 
 function run(d,w,h,K){
+  const[F,min]={700:[120,24],1100:[50,10],1600:[24,5]}[$('res').value];
   return new Promise((ok,no)=>{
-    const local=()=>setTimeout(()=>{try{ok(build(d,w,h,K,say))}catch(e){no(e)}},50);
+    const local=()=>setTimeout(()=>{try{ok(build(d,w,h,K,say,F,min))}catch(e){no(e)}},50);
     try{
-      const src=$('engine').textContent+';onmessage=e=>{const a=e.data;postMessage({r:build(a[0],a[1],a[2],a[3],t=>postMessage({t}))})}';
+      const src=$('engine').textContent+';onmessage=e=>{const a=e.data;postMessage({r:build(a[0],a[1],a[2],a[3],t=>postMessage({t}),a[4],a[5])})}';
       const wk=new Worker(URL.createObjectURL(new Blob([src],{type:'text/javascript'})));
       wk.onmessage=e=>{if(e.data.t)say(e.data.t);else{wk.terminate();ok(e.data.r)}};
       wk.onerror=e=>{e.preventDefault();wk.terminate();local()};
-      wk.postMessage([d,w,h,K]);
+      wk.postMessage([d,w,h,K,F,min]);
     }catch(e){local()}
   });
 }
